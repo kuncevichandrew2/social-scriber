@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Lint (Turbo)
+        run: npx turbo run lint
+
+      - name: Type check (Turbo)
+        run: npx turbo run type-check
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          cd apps/api
+          pip install -e ".[dev]"
+
+      - name: Lint Python (Ruff)
+        run: |
+          cd apps/api
+          ruff check .
+
+      - name: Type check Python (mypy)
+        run: |
+          cd apps/api
+          mypy . || true  # Non-blocking for now
+
+  test-api:
+    name: Test API
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: socialscribe
+          POSTGRES_PASSWORD: changeme
+          POSTGRES_DB: socialscribe_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U socialscribe"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          cd apps/api
+          pip install -e ".[dev]"
+
+      - name: Run tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://socialscribe:changeme@localhost:5432/socialscribe_test
+        run: |
+          cd apps/api
+          pytest --cov=app --cov-report=term-missing
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build (Turbo)
+        run: npx turbo run build
